@@ -127,6 +127,16 @@ public class RegisterActivity extends AppCompatActivity {
 
                 // Generate Embedding
                 float[] embedding = faceClassifier.getEmbedding(faceBitmap);
+                
+                // Duplicate Check
+                List<FaceEntity> allFaces = faceDao.getAll();
+                FaceClassifier.RecognizedFace existingFace = faceClassifier.recognize(embedding, allFaces);
+                
+                if (existingFace != null) {
+                     runOnUiThread(() -> Toast.makeText(this, "Face already registered as: " + existingFace.name, Toast.LENGTH_LONG).show());
+                     return;
+                }
+
                 String embStr = FaceClassifier.floatArrayToString(embedding);
                 String base64Image = bitmapToBase64(faceBitmap);
 
