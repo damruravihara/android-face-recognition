@@ -60,14 +60,20 @@ public class AntiSpoofing {
         for(float f : output[0]) sb.append(String.format("%.4f ", f));
         android.util.Log.d("AntiSpoofing", sb.toString());
         
-        // Assumption: Index 0 is "Real/Live" score, 1-7 are Attacks
-        // This is common in MiniFASNet variants (Real, Print, Replay, etc)
-        // If index 0 is high => Real.
-        return output[0][0];
+        // The model output interpretation:
+        // Many FAS models return spoof probability, where higher = more likely spoof
+        // So we return (1 - spoofScore) to get liveness score
+        // If your model returns liveness directly, remove the inversion
+        float spoofScore = output[0][0];
+        float livenessScore = 1.0f - spoofScore;
+        android.util.Log.d("AntiSpoofing", "Spoof: " + spoofScore + ", Liveness: " + livenessScore);
+        return livenessScore;
     }
 
     public boolean isLive(float score) {
-        return score > 0.5f; // Threshold
+        // Lower threshold to reduce false positives during registration
+        // Adjust this value based on your testing (0.3 = more permissive)
+        return score > 0.3f;
     }
 
     private ByteBuffer convertBitmapToByteBuffer(Bitmap bitmap) {

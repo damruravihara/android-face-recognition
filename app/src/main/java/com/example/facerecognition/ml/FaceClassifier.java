@@ -61,17 +61,21 @@ public class FaceClassifier {
         Bitmap resized = Bitmap.createScaledBitmap(bitmap, inputSize, inputSize, true);
         ByteBuffer input = convertBitmapToByteBuffer(resized);
         
-        float[][] output = new float[1][OUTPUT_SIZE];
+        // Model outputs [2, 192] - two embeddings (likely for dual-input architecture)
+        float[][] output = new float[2][OUTPUT_SIZE];
         interpreter.run(input, output);
+        // Return the first embedding
         return output[0];
     }
 
     private ByteBuffer convertBitmapToByteBuffer(Bitmap bitmap) {
-        int bytesPerChannel = (inputDataType == org.tensorflow.lite.DataType.FLOAT32) ? 4 : 1; 
-        // 1 * size * size * 3 * bytesPerChannel
-        // Note: If model expects DOUBLE, this might still need adjustment, assuming Float32 for now based on error message ratio
+        // Get the actual expected buffer size from the model's input tensor
+        int expectedBytes = interpreter.getInputTensor(0).numBytes();
+        int numChannels = inputShape.length > 3 ? inputShape[3] : 3;
         
-        ByteBuffer byteBuffer = ByteBuffer.allocateDirect(1 * inputSize * inputSize * 3 * bytesPerChannel);
+        int bytesPerChannel = (inputDataType == org.tensorflow.lite.DataType.FLOAT32) ? 4 : 1;
+        
+        ByteBuffer byteBuffer = ByteBuffer.allocateDirect(expectedBytes);
         byteBuffer.order(ByteOrder.nativeOrder());
         int[] intValues = new int[inputSize * inputSize];
         bitmap.getPixels(intValues, 0, bitmap.getWidth(), 0, 0, bitmap.getWidth(), bitmap.getHeight());
@@ -80,28 +84,28 @@ public class FaceClassifier {
         for (int i = 0; i < inputSize; ++i) {
             for (int j = 0; j < inputSize; ++j) {
                 final int val = intValues[pixel++];
-                // Normalization
-                float r = ((val >> 16) & 0xFF) - 128.0f;
-                float g = ((val >> 8) & 0xFF) - 128.0f;
-                float b = (val & 0xFF) - 128.0f;
-                
-                // Scale to -1 to 1? Or just subtract mean? MobileFaceNet often is (x - 128) / 128
-                r = r / 128.0f;
-                g = g / 128.0f;
-                b = b / 128.0f;
+                // Normalization: (x - 128) / 128 gives range -1 to 1
+                float r = (((val >> 16) & 0xFF) - 128.0f) / 128.0f;
+                float g = (((val >> 8) & 0xFF) - 128.0f) / 128.0f;
+                float b = ((val & 0xFF) - 128.0f) / 128.0f;
 
                 if (bytesPerChannel == 4) {
                     byteBuffer.putFloat(r);
                     byteBuffer.putFloat(g);
                     byteBuffer.putFloat(b);
+                    // If model expects more than 3 channels, add padding
+                    for (int c = 3; c < numChannels; c++) {
+                        byteBuffer.putFloat(0.0f);
+                    }
                 } else {
-                    // Handle Quantized UINT8 or INT8 if needed (not expected given the 2x size error)
-                    // But if 2x error means Double... bytesPerChannel matches Float is 4. Double is 8.
-                    // If Double, we need putDouble.
-                    // Let's check type in loop? Too slow.
-                    // For now, let's assume if it required MORE bytes, it might be Double? 
-                    // But TFLite `putFloat` writes 4 bytes.
-                 }
+                    // Quantized: scale back to 0-255 range
+                    byteBuffer.put((byte) ((r * 128.0f) + 128));
+                    byteBuffer.put((byte) ((g * 128.0f) + 128));
+                    byteBuffer.put((byte) ((b * 128.0f) + 128));
+                    for (int c = 3; c < numChannels; c++) {
+                        byteBuffer.put((byte) 128);
+                    }
+                }
             }
         }
         return byteBuffer;
